@@ -3,7 +3,12 @@ from __future__ import annotations
 
 from typing import Any
 
+# 可信链判定（S11）使用独立的领域记录集合：证书确认轮次、候选链路径、
+# 在线验证记录与同步后的复核清单项都以 record_type 区分，初始为空。
+TRUST_CHAIN_EMPTY: list[dict[str, Any]] = []
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
+    "trust_chain": TRUST_CHAIN_EMPTY,
     "certificate": [{'id': 1,
   'status': '草稿',
   'pending': True,

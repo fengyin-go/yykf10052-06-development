@@ -71,6 +71,51 @@ npm run dev
 | 链上存证 | `notarize` | 存证 | 存证编号、交易哈希、存证时间 |
 | 额度管理 | `limit` | 额度 | 额度编号、日剩余量、月剩余量 |
 
+## S11 可信链判定（在线验证受理）
+
+证书链新增“对根证书与中间证书共同生效的证书链签发条件”，由
+`backend/app/services/trust_chain.py` 的 `TrustChainService` 实现，
+路由在 `backend/app/routers/trust_chain.py`（先于通用资源路由注册），
+前端入口为左侧导航“可信链判定”（`/trust-chain`，`frontend/src/views/TrustChainView.vue`）。
+
+核心规则（`GET /api/trust/basis` 返回完整依据）：
+
+- 根证书与中间证书都必须满足 CA 基本约束、`keyCertSign`、有效期；
+- 末端证书必须同时落在根与中间声明的**共同签发范围**内；
+- 每张证书的每次确认冻结为不可变依据快照并归入确认轮次（R1/R2…）；
+- 一条链的根/中间签发节点分属不同确认轮次即判为**混合链**（`cross_round_chain`），
+  验证无效、确认拦截、复核返回 `blocked_mixed_chain`，任何接口都不会签出混合链；
+- 在线验证提交时把“采用的整条确认链”深拷贝为 `adopted_chain` 快照；
+  中断恢复（`/recover`）与事后重查都回查该快照，后续确认另一条链不改写它；
+- 验链结论同步到复核清单（`trust_chain` 记录 + `GET /api/ocsp/checklist`），
+  类别分别为 `chain_version_change`（链版本变化）、
+  `condition_unmet`（本来就不满足的条件）、`round_mismatch`（确认轮次混用）、
+  `scope_violation`（超出共同签发范围）。
+
+叙事场景（L 末端、I1 旧中间、I2 审中中间、C1 根、V17 验证单）的接口：
+
+| 步骤 | 接口 |
+| --- | --- |
+| 录入证书与确认轮次 | `POST /api/trust/certificates`（`cert_id/role/round/scope/conditions`） |
+| 根 C1 确认更正（新轮次，旧快照保留） | `POST /api/trust/certificates/C1/confirm`（`{"round":2,"correction":true}`） |
+| 录入候选链 | `POST /api/trust/paths`（或 `POST /api/chain/paths`） |
+| 查询一次有效路径（L/I1/C1 三节点） | `GET /api/chain/valid-path?leaf=L` |
+| 选定第一条候选 | `POST /api/trust/select`（`{"leaf":"L","index":0}`） |
+| 在线验证受理（可 `interrupt:true` 模拟提交未返回） | `POST /api/ocsp/verify`（`{"verification_id":"V17","leaf":"L"}`） |
+| 中断恢复回查整条采用链 | `POST /api/ocsp/verifications/V17/recover` |
+| 链版本变化复核（原链继续 / 重新验证 / 拦截混合） | `POST /api/ocsp/verifications/V17/review`（`{"path_id":"P2-I2"}`） |
+| 确认候选链 | `POST /api/trust/paths/{path_id}/confirm` |
+| 复核清单 | `GET /api/ocsp/checklist?verification_id=V17` |
+| 一键装载演示数据 | `POST /api/trust/demo-scenario`（页面按钮同名） |
+
+验收与回归：
+
+```bash
+cd backend
+.venv/bin/python -m pytest tests/ -q          # 含 test_s11_trust_chain.py / test_s11_http_api.py
+.venv/bin/python scripts/s11_live_smoke.py    # 先启动 uvicorn，纯标准库 HTTP 叙事冒烟
+```
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
